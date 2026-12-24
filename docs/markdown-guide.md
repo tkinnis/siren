@@ -80,6 +80,20 @@ $$
 \int_{-\infty}^{\infty} e^{-x^2} dx = \sqrt{\pi}
 $$
 
+### Other Math Delimiters
+Siren reads every math form GitHub reads and the LaTeX delimiters beside them: inline `$$...$$`, a code span between dollar signs (shown in the example below), a fenced `math` code block (```` ```math ```` or `~~~math`) as display math, inline `\(...\)` and display `\[...\]` on their own lines. Where the forms overlap, GitHub's reading wins: a `\(...\)` with a `$...$` span, a link, an image, a code span or raw HTML between its delimiters is not math and reads as the text `(...)`.
+````markdown
+Inline \(a^2 + b^2 = c^2\) and $`\sqrt{2}`$.
+
+\[
+\sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+\]
+
+```math
+e^{i\theta} = \cos\theta + i\sin\theta
+```
+````
+
 ---
 
 ## 3. Mermaid Diagrams
@@ -158,6 +172,16 @@ Wrap text in double equals signs to highlight:
 - Subscript (chemical formulas): `H~2~O, C~6~H~12~O~6~` produces H~2~O, C~6~H~12~O~6~
 - Superscript (exponents): `E = mc^2^, 2^10^ = 1024` produces E = mc^2^, 2^10^ = 1024
 - Combined notation: `X^2^~i~` produces X^2^~i~
+
+### Emoji Shortcodes
+Siren expands every shortcode GitHub expands (the gemoji set, such as `:rocket:`, `:sparkles:`, `:white_check_mark:` and `:smiley:`) to the same emoji GitHub draws, plus four GitHub leaves as typed: `:check_mark:` (✔️), `:pin:` (📌), `:clock:` (🕐) and `:info:` (ℹ️). A shortcode GitHub draws as an image, such as `:octocat:`, and any unknown shortcode stay as typed.
+```markdown
+:sparkles: :rocket: :white_check_mark: :smiley: :check_mark:
+```
+:sparkles: :rocket: :white_check_mark: :smiley: :check_mark:
+
+### Heading Anchors
+Every Markdown heading (`#` or setext) gets the anchor GitHub gives it (lowercased, punctuation removed, spaces as `-`, a repeated heading numbered `-1`, `-2`, ...), so a `[link](#heading-anchors)` written for GitHub jumps to the same heading in Siren. The name of `:check_mark:`, `:pin:`, `:clock:` or `:info:` stays in the anchor, as on GitHub, which leaves those four typed: `## :pin: Notes` is `#pin-notes`. A `{#custom-id}` after a heading sets its anchor explicitly. A raw HTML heading (`<h1 align="center">`) gets an anchor and an Outline entry too, from the same numbering, so `<h1>Intro</h1>` above `## Intro` gives `#intro` and `#intro-1`. An image's alt text is not part of a heading's text, as on GitHub, so a heading that holds only an image, such as a README's `<h1 align="center"><img src="logo.png"></h1>`, has no text: the Outline lists it, as GitHub's Outline does, under the label *Untitled heading*. A heading whose text a `<br>` breaks over lines is listed on one line.
 
 ### CommonMark Line Breaks
 In accordance with the CommonMark specification:
@@ -243,14 +267,39 @@ void main() {
 }
 ```
 
+The language is the first word after the fence, in any case and up to a comma, so `Dart` and `dart,linenos` are both Dart. A line wider than the page scrolls sideways inside its block, and a tab moves to the next multiple of 8 columns, while the copied text keeps the tab. A `diff` block colors added, removed and changed lines:
+
+````markdown
+```diff
+@@ -1,2 +1,2 @@
+-  final app = SirenApp();
++  final app = SirenApp(theme: theme);
+   app.run();
+```
+````
+
+```diff
+@@ -1,2 +1,2 @@
+-  final app = SirenApp();
++  final app = SirenApp(theme: theme);
+   app.run();
+```
+
 ### Images & Click-to-Zoom Lightbox
-Local and network Markdown images (`![alt](path/to/image.png)`) render inline and can be clicked to open in an interactive **Image Viewer** lightbox with pan and zoom controls (click the image below to try it):
+Local and network Markdown images (`![alt](path/to/image.png)`) render inline. A raster image, local, embedded or from the network, can be clicked to open in an interactive **Image Viewer** lightbox with pan and zoom controls (click the image below to try it); an image inside a link follows the link instead, and a screen reader reads it as one link named by the image's alt text (or its title when the alt is empty):
 
 ```markdown
 ![Siren Rendered View](screenshots/siren_comprehensive_rendered.png)
 ```
 
 ![Siren Rendered View](screenshots/siren_comprehensive_rendered.png)
+
+An `<img>` tag sizes an image as GitHub does:
+
+- A pixel `width` is the width the image draws at, up to the width of the page, and enlarges a smaller file.
+- A percentage `width`, such as `width="50%"`, takes that share of the content width.
+- `height` is the most the image grows to. The image keeps its aspect ratio, so its width shrinks when `height` limits it.
+- An image GitHub fetches through its image proxy, such as one on another site, keeps the ratio of its `width` and `height` when both are whole numbers of pixels, on a rounded fill that shows where the picture does not reach.
 
 ### Relative Document Links
 Relative Markdown links automatically open target documents in Siren:
@@ -266,6 +315,8 @@ If the target document is already open in a tab, Siren switches directly to that
 ## 7. Embedded HTML (GFM)
 
 Siren natively parses and renders the full GitHub Flavored Markdown HTML tag set used in project `README.md` files and technical specifications.
+
+Siren reads raw HTML as GitHub does: a tag outside GitHub's set is dropped with its text kept, and attributes outside GitHub's attribute set (`style`, `class`, event handlers) are removed, so `align` aligns a block while `style="text-align: center"` does not. The exceptions are the tags GitHub filters, `<script>`, `<style>`, `<iframe>`, `<textarea>`, `<title>`, `<xmp>`, `<noembed>`, `<noframes>` and `<plaintext>`: in a paragraph they show as typed text, as on GitHub, and in an HTML block they are removed with their content. Inline tags nested more than 64 deep show as typed text past that depth. It also keeps the tags GitHub drops that Siren draws: `<abbr title>` tooltips, `<mark>`, `<u>`, `<small>`, `<cite>`, `<dfn>`, `<center>` and a table's `<caption>`. An HTML block reads as the text it draws, so Find in File and a rendered copy see that text, not its tags.
 
 ### Keyboard Keycaps (`<kbd>`)
 Render native keycap badges with `<kbd>`:
@@ -288,7 +339,7 @@ Use `<br>` inside Markdown table cells for multi-line entries:
 | **View Modes** | <kbd>Cmd</kbd> + <kbd>E</kbd> Toggle Preview / Raw<br><kbd>Cmd</kbd> + <kbd>B</kbd> Toggle Sidebar |
 
 ### Centered Blocks, Sized `<img>`, SVG Badges, `<picture>` Theme Switching & `<a>` Links
-Align hero sections and size images using `<p align="center">`, `<div align="center">`, `<h1 align="center">`, `<img width="..." height="...">`, `<picture><source media="(prefers-color-scheme: dark)" ...>`, `<a href="...">`, and SVG badges (automatically detected via HTTP `Content-Type` / payload inspection and rendered at `3x` Retina resolution):
+Align hero sections and size images using `<p align="center">`, `<div align="center">`, `<h1 align="center">`, `<img width="..." height="...">` (sized as the Images section above describes), `<center>`, `<picture><source media="(prefers-color-scheme: dark)" ...>`, `<a href="...">`, and SVG badges (automatically detected via HTTP `Content-Type` / payload inspection and rendered at `3x` Retina resolution):
 
 ```html
 <a href="https://flutter.dev/">
@@ -339,7 +390,7 @@ Align hero sections and size images using `<p align="center">`, `<div align="cen
 </p>
 
 ### HTML Tables (`<table>`), Lists (`<ul>`, `<ol>`), and Description Lists (`<dl>`)
-Raw HTML tables (`<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<caption>`) and description lists (`<dl>`, `<dt>`, `<dd>`) render natively alongside Markdown content:
+Raw HTML tables (`<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<caption>`) and description lists (`<dl>`, `<dt>`, `<dd>`) render natively alongside Markdown content. A table's first `<caption>` draws as a centred paragraph directly above the table, as a browser draws it:
 
 ```html
 <table>

@@ -14,7 +14,7 @@ This document provides operational context, architectural invariants, and workfl
 * **Search Architecture**: 
   * Full-text search: Embedded `rg` (ripgrep) binary (`assets/bin/rg`) executed via `Process.start`.
   * Fuzzy file finding: Background Dart isolate (`quick_open.dart`) for asynchronous search without UI stutter.
-* **Markdown Rendering**: Powered by `markdown_engine` and `markdown_engine_flutter` for CommonMark `0.31.2` and GitHub Flavored Markdown (GFM) parsing/rendering, YAML/TOML Frontmatter cards, footnotes, GitHub Alerts, embedded GFM HTML (`<kbd>`, `<details>`, `<table>`, `<dl>`, `<figure>`, `<picture>`, sized `<img>`, `<p align="center">`, `<!-- comments -->`), pure-Dart OpenType `MATH` LaTeX typography (`tex_math_flutter`), pure-Dart offline vector Mermaid diagrams (`pele_dart` + `vector_graphics` with proportional font scaling and interactive `MermaidZoomDialog` pan/zoom/export modal), custom `SirenImageBuilder` (local path resolution, HTTP Content-Type/payload SVG detection, `img.shields.io` vector badge compilation, and interactive `ImageZoomDialog` lightbox), and code syntax highlighting (`flutter_highlighter`).
+* **Markdown Rendering**: Powered by `markdown_engine` and `markdown_engine_flutter` for CommonMark `0.31.2` and GitHub Flavored Markdown (GFM) parsing/rendering, YAML/TOML Frontmatter cards, footnotes, GitHub Alerts, embedded GFM HTML read with the engine's tag set (`resolveHtml` with `MarkdownHtmlTagSet.engine`: `<kbd>`, `<details>`, `<table>` with `<caption>`, `<dl>`, `<figure>`, `<picture>`, `<img>` sized in pixels or by a percentage `width`, `<p align="center">`, `<center>`, `<abbr title>`, `<mark>`, `<u>`, `<small>`, `<!-- comments -->`), pure-Dart OpenType `MATH` LaTeX typography (`tex_math_flutter`), pure-Dart offline vector Mermaid diagrams (`pele_dart` + `vector_graphics` with proportional font scaling and interactive `MermaidZoomDialog` pan/zoom/export modal), custom `SirenImageBuilder` (image sizing through the engine's `sizeMarkdownImage`, local path resolution, HTTP Content-Type/payload SVG detection, `img.shields.io` vector badge compilation, and interactive `ImageZoomDialog` lightbox), and code syntax highlighting (`highlightCode` in `lib/code_highlight.dart`, coloured by `lib/code_palette.dart`).
 
 ---
 
@@ -30,9 +30,17 @@ siren/
 │   ├── rendered_view.dart         # MarkdownView-powered formatted Markdown preview & code blocks
 │   ├── raw_view.dart              # Raw Markdown source view with line gutter
 │   ├── siren_image_builder.dart   # Custom image/SVG badge loader, path resolver & lightbox wiring
+│   ├── siren_image_fetcher.dart   # Network images, one request per address, SVG or raster by content
+│   ├── siren_svg.dart             # SVG compiler & its natural size
+│   ├── siren_markdown_options.dart# Parse options & link/image policy shared by the rendered view and outline
 │   ├── image_zoom_dialog.dart     # Interactive zoom & pan image lightbox modal
 │   ├── mermaid_zoom_dialog.dart   # Interactive zoom, pan & export modal for MarkdownMermaidDiagram
-│   ├── outline_view.dart          # Heading hierarchy extractor & navigator via MarkdownEngine
+│   ├── find_in_file_bar.dart      # Find in File bar; AppState finds over the rendered text (MarkdownController.find) or raw source
+│   ├── code_highlight.dart        # Syntax nodes of code by language (both views): diffs, front matter & recent results
+│   ├── code_palette.dart          # Light & dark colours of highlighted code
+│   ├── find_highlight.dart        # Syntax-highlighted spans & the raw view's Find in File range painter
+│   ├── lru_map.dart               # Map that keeps the entries used last
+│   ├── outline_view.dart          # Heading list from the engine outline facet (background MarkdownDocumentReader) & navigator
 │   ├── file_explorer.dart         # File tree viewer with hidden file support
 │   ├── global_search_view.dart    # Ripgrep global workspace search
 │   ├── file_search_modal.dart     # Isolate-based Quick Open fuzzy file finder

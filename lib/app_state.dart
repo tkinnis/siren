@@ -7,12 +7,17 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:markdown_engine_flutter/markdown_engine_flutter.dart'
-    show MarkdownBuiltInRenderers;
+    show
+        MarkdownBuiltInRenderers,
+        MarkdownController,
+        MarkdownDocument,
+        MarkdownTextMatch;
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:watcher/watcher.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'siren_image_fetcher.dart';
 import 'watcher_service.dart';
 import 'file_indexer.dart';
 
@@ -84,9 +89,22 @@ class AppState extends ChangeNotifier {
   bool _isFindInFileVisible = false;
   String _findInFileQuery = '';
   int _findInFileActiveMatchIndex = -1;
-  List<int> _findInFileMatchOffsets = [];
+  List<(int, int)> _findInFileMatchRanges = const <(int, int)>[];
   bool _findInFileUseRegex = false;
   int? _pendingActiveMatchLine;
+
+  // Find in File over the rendered view: the controller of each mounted
+  // RenderedView keyed by its file (every visited tab stays mounted), the one
+  // whose highlights are painted, what the matches were found in (the
+  // document, the frontmatter visibility and the revision of the text find
+  // searches), and the matches in the active file's view.
+  final Map<String, ({MarkdownController target, VoidCallback listener})>
+  _renderedFindTargets =
+      <String, ({MarkdownController target, VoidCallback listener})>{};
+  MarkdownController? _paintedRenderedFindTarget;
+  ({MarkdownDocument document, bool showFrontmatter, int textRevision})?
+  _renderedFindSource;
+  List<MarkdownTextMatch> _renderedFindMatches = const <MarkdownTextMatch>[];
 
   // Sidebar navigation
   int _sidebarTabIndex = 0;
@@ -138,7 +156,17 @@ class AppState extends ChangeNotifier {
   bool get isFindInFileVisible => _isFindInFileVisible;
   String get findInFileQuery => _findInFileQuery;
   int get findInFileActiveMatchIndex => _findInFileActiveMatchIndex;
-  List<int> get findInFileMatchOffsets => _findInFileMatchOffsets;
+
+  /// The `[start, end)` ranges of the Find in File matches in the raw source
+  /// of the active file, in source order.
+  List<(int, int)> get findInFileMatchRanges => _findInFileMatchRanges;
+
+  /// The number of Find in File matches in the active view: in the rendered
+  /// text of the document in the rendered view, and in the raw source in the
+  /// raw view.
+  int get findInFileMatchCount => _isRenderedView
+      ? _renderedFindMatches.length
+      : _findInFileMatchRanges.length;
   bool get findInFileUseRegex => _findInFileUseRegex;
   int get sidebarTabIndex => _sidebarTabIndex;
   ({int lineNumber, String text})? get pendingScrollTarget =>
@@ -314,14 +342,23 @@ class AppState extends ChangeNotifier {
     'com.tonykinnis.Siren/files',
   );
 
-  static Future<AppState> create() async {
+  /// Creates the app's state from the saved preferences.
+  ///
+  /// Network images come from [imageFetcher], or over HTTP when it is `null`.
+  static Future<AppState> create({SirenImageFetcher? imageFetcher}) async {
     final prefs = await SharedPreferences.getInstance();
-    final appState = AppState._internal(prefs);
+    final appState = AppState._internal(
+      prefs,
+      imageFetcher ?? HttpSirenImageFetcher(),
+    );
     await appState._initialize();
     return appState;
   }
 
-  AppState._internal(this._prefs) {
+  /// Gets the network images of the open documents.
+  final SirenImageFetcher imageFetcher;
+
+  AppState._internal(this._prefs, this.imageFetcher) {
     _initChannel();
   }
 
@@ -698,22 +735,8 @@ class AppState extends ChangeNotifier {
         // Only notify if content actually changed or forced reload
         if (forceNotify || _fileContents[path] != content) {
           _fileContents[path] = content;
-          if (_isFindInFileVisible &&
-              _findInFileQuery.isNotEmpty &&
-              path == currentFilePath) {
-            _findInFileMatchOffsets = findMatchOffsets(
-              content,
-              _findInFileQuery,
-              useRegex: _findInFileUseRegex,
-            );
-            if (_findInFileMatchOffsets.isEmpty) {
-              _findInFileActiveMatchIndex = -1;
-            } else {
-              _findInFileActiveMatchIndex = _findInFileActiveMatchIndex.clamp(
-                0,
-                _findInFileMatchOffsets.length - 1,
-              );
-            }
+          if (path == currentFilePath) {
+            _recomputeFindMatches(resetActive: false);
           }
           notifyListeners();
         }
@@ -733,6 +756,7 @@ class AppState extends ChangeNotifier {
         PaintingBinding.instance.imageCache.clearLiveImages();
       } catch (_) {}
       MarkdownBuiltInRenderers.clearCaches();
+      imageFetcher.clear();
       _startWatching(activePath);
       _reloadRevision++;
       await _onFileModified(activePath, forceNotify: true);
@@ -841,31 +865,20 @@ class AppState extends ChangeNotifier {
         _revealInExplorer(canonicalPath);
 
         if (_isFindInFileVisible && _findInFileQuery.isNotEmpty) {
-          _findInFileMatchOffsets = findMatchOffsets(
-            content,
-            _findInFileQuery,
-            useRegex: _findInFileUseRegex,
-          );
-          if (_findInFileMatchOffsets.isNotEmpty) {
-            if (_pendingActiveMatchLine != null) {
-              int foundIdx = -1;
-              for (int i = 0; i < _findInFileMatchOffsets.length; i++) {
-                final offset = _findInFileMatchOffsets[i];
-                final line = getLineNumberForOffset(content, offset);
-                if (line == _pendingActiveMatchLine) {
-                  foundIdx = i;
-                  break;
-                }
+          _recomputeFindMatches(resetActive: true);
+          final pendingLine = _pendingActiveMatchLine;
+          _pendingActiveMatchLine = null;
+          if (pendingLine != null && !_isRenderedView) {
+            for (int i = 0; i < _findInFileMatchRanges.length; i++) {
+              final offset = _findInFileMatchRanges[i].$1;
+              if (getLineNumberForOffset(content, offset) == pendingLine) {
+                _findInFileActiveMatchIndex = i;
+                break;
               }
-              _findInFileActiveMatchIndex = foundIdx != -1 ? foundIdx : 0;
-              _pendingActiveMatchLine = null;
-            } else {
-              _findInFileActiveMatchIndex = 0;
             }
+          }
+          if (findInFileMatchCount > 0) {
             Future.microtask(() => _scrollToActiveMatch());
-          } else {
-            _findInFileActiveMatchIndex = -1;
-            _pendingActiveMatchLine = null;
           }
         }
 
@@ -890,6 +903,7 @@ class AppState extends ChangeNotifier {
     );
     if (index == -1) return;
 
+    final previousActivePath = currentFilePath;
     final targetPath = _openFilePaths[index];
     _closedTabs.add(targetPath);
     if (_closedTabs.length > _Constants.closedTabHistoryLimit) {
@@ -917,6 +931,9 @@ class AppState extends ChangeNotifier {
         _startWatching(newActivePath);
         _onFileModified(newActivePath); // Refresh content
       }
+    }
+    if (currentFilePath != previousActivePath) {
+      _findFollowsActiveFile();
     }
 
     _removeFromHistory(canonicalPath);
@@ -949,6 +966,7 @@ class AppState extends ChangeNotifier {
 
     _openFilePaths.clear();
     _activeTabIndex = -1;
+    _findFollowsActiveFile();
     _navigationHistory.clear();
     _historyIndex = -1;
     notifyListeners();
@@ -994,19 +1012,7 @@ class AppState extends ChangeNotifier {
       _activeTabIndex = index;
       final newPath = _openFilePaths[index];
 
-      if (_isFindInFileVisible && _findInFileQuery.isNotEmpty) {
-        final newContent = getFileContent(newPath);
-        _findInFileMatchOffsets = findMatchOffsets(
-          newContent,
-          _findInFileQuery,
-        );
-        if (_findInFileMatchOffsets.isNotEmpty) {
-          _findInFileActiveMatchIndex = 0;
-          Future.microtask(() => _scrollToActiveMatch());
-        } else {
-          _findInFileActiveMatchIndex = -1;
-        }
-      }
+      _findFollowsActiveFile();
 
       _recordHistory(newPath);
 
@@ -1057,14 +1063,14 @@ class AppState extends ChangeNotifier {
   }
 
   void toggleViewMode() {
-    _isRenderedView = !_isRenderedView;
-    notifyListeners();
-    _persistState();
+    setRenderedView(!_isRenderedView);
   }
 
   void setRenderedView(bool isRendered) {
     if (_isRenderedView != isRendered) {
       _isRenderedView = isRendered;
+      // The other view's matches are counted and painted from here on.
+      _recomputeFindMatches(resetActive: true);
       notifyListeners();
       _persistState();
     }
@@ -1124,6 +1130,12 @@ class AppState extends ChangeNotifier {
     _scrollOffsets[path.canonicalize(filePath)] = offset;
   }
 
+  /// Asks the active view to show the source line [lineNumber], counted from
+  /// one.
+  ///
+  /// The rendered view goes to the heading whose anchor or text is [text] when
+  /// there is one, else to the block that holds the line; the raw view goes to
+  /// the line.
   void scrollTo(int lineNumber, String text) {
     final target = (lineNumber: lineNumber, text: text);
     _pendingScrollTarget = target;
@@ -1137,40 +1149,205 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Shows the Find in File bar over the active view, rendered or raw.
   void showFindInFile() {
     _isFindInFileVisible = true;
-    _isRenderedView = false;
     notifyListeners();
   }
 
   void hideFindInFile() {
     _isFindInFileVisible = false;
     _findInFileQuery = '';
-    _findInFileActiveMatchIndex = -1;
-    _findInFileMatchOffsets = [];
+    _recomputeFindMatches(resetActive: true);
     notifyListeners();
   }
 
   void setFindInFileQuery(String query, {bool useRegex = false}) {
     _findInFileQuery = query;
     _findInFileUseRegex = useRegex;
-    if (query.isEmpty) {
-      _findInFileActiveMatchIndex = -1;
-      _findInFileMatchOffsets = [];
-    } else {
-      _findInFileMatchOffsets = findMatchOffsets(
-        currentContent,
-        query,
-        useRegex: useRegex,
-      );
-      if (_findInFileMatchOffsets.isNotEmpty) {
-        _findInFileActiveMatchIndex = 0;
-        _scrollToActiveMatch();
-      } else {
-        _findInFileActiveMatchIndex = -1;
-      }
+    _recomputeFindMatches(resetActive: true);
+    if (findInFileMatchCount > 0) {
+      _scrollToActiveMatch();
     }
     notifyListeners();
+  }
+
+  /// Makes [target] the Find in File target of the rendered view of
+  /// [filePath], replacing an earlier view's target for the same file.
+  ///
+  /// Find in File in the rendered view searches, paints and reveals through
+  /// the target of the active file only, so a tab switch moves it to that
+  /// tab's view. The engine leaves out of the search what the view draws as a
+  /// picture (a formula, a diagram, an image's alternative text), so every
+  /// match can be painted. Matches are found again whenever the active
+  /// target's document, frontmatter visibility or searched text changes.
+  /// Notifies nothing, so a view may call it while building.
+  void attachRenderedFindTarget(String filePath, MarkdownController target) {
+    final key = path.canonicalize(filePath);
+    final existing = _renderedFindTargets[key];
+    if (existing != null) {
+      if (identical(existing.target, target)) return;
+      _stopListening(existing);
+    }
+    void listener() {
+      if (identical(_renderedFindTarget, target)) {
+        _onRenderedFindTargetChanged();
+      }
+    }
+
+    _renderedFindTargets[key] = (target: target, listener: listener);
+    target.addListener(listener);
+    target.findTextRevision.addListener(listener);
+    if (identical(_renderedFindTarget, target)) {
+      _forgetRenderedFindMatches();
+    }
+  }
+
+  /// Stops using [target] for Find in File, when the view of [filePath]
+  /// unmounts.
+  ///
+  /// Notifies nothing, so a view may call it while it is disposed.
+  void detachRenderedFindTarget(String filePath, MarkdownController target) {
+    if (identical(_paintedRenderedFindTarget, target)) {
+      _paintedRenderedFindTarget = null;
+    }
+    final key = path.canonicalize(filePath);
+    final existing = _renderedFindTargets[key];
+    if (existing == null || !identical(existing.target, target)) return;
+    final wasActive = identical(_renderedFindTarget, target);
+    _stopListening(existing);
+    _renderedFindTargets.remove(key);
+    if (wasActive) {
+      _forgetRenderedFindMatches();
+    }
+  }
+
+  static void _stopListening(
+    ({MarkdownController target, VoidCallback listener}) attached,
+  ) {
+    attached.target.removeListener(attached.listener);
+    attached.target.findTextRevision.removeListener(attached.listener);
+  }
+
+  /// The Find in File target of the active file's rendered view, or `null`
+  /// while that view is not mounted.
+  MarkdownController? get _renderedFindTarget {
+    final filePath = currentFilePath;
+    if (filePath == null || _renderedFindTargets.isEmpty) return null;
+    return _renderedFindTargets[path.canonicalize(filePath)]?.target;
+  }
+
+  /// Drops the rendered matches, so the next document the active target
+  /// publishes finds them again.
+  void _forgetRenderedFindMatches() {
+    _renderedFindSource = null;
+    _renderedFindMatches = const <MarkdownTextMatch>[];
+  }
+
+  /// Finds, paints and reveals against the file that just became active (or
+  /// against none), clearing the highlights of the view it replaces.
+  void _findFollowsActiveFile() {
+    _recomputeFindMatches(resetActive: true);
+    if (_isFindInFileVisible && findInFileMatchCount > 0) {
+      Future.microtask(() => _scrollToActiveMatch());
+    }
+  }
+
+  /// What [MarkdownController.find] on [target] searches.
+  static ({MarkdownDocument document, bool showFrontmatter, int textRevision})
+  _findSourceOf(MarkdownController target) => (
+    document: target.document,
+    showFrontmatter: target.showFrontmatter,
+    textRevision: target.findTextRevision.value,
+  );
+
+  void _onRenderedFindTargetChanged() {
+    final target = _renderedFindTarget;
+    if (target == null) return;
+    final source = _findSourceOf(target);
+    final searched = _renderedFindSource;
+    if (searched != null &&
+        identical(source.document, searched.document) &&
+        source.showFrontmatter == searched.showFrontmatter &&
+        source.textRevision == searched.textRevision) {
+      return;
+    }
+    if (_findInFileQuery.isEmpty) {
+      _renderedFindSource = source;
+      return;
+    }
+    final hadActiveMatch = _findInFileActiveMatchIndex >= 0;
+    _recomputeFindMatches(resetActive: false);
+    if (!hadActiveMatch && _isRenderedView && findInFileMatchCount > 0) {
+      _scrollToActiveMatch();
+    }
+    notifyListeners();
+  }
+
+  /// Finds the query again in the raw source and, through the active file's
+  /// rendered view target, in the rendered text, then picks the active match:
+  /// the first one when [resetActive] is `true` or none was active, else the
+  /// same index clamped to the new count. Paints the rendered view's
+  /// highlights.
+  void _recomputeFindMatches({required bool resetActive}) {
+    final target = _renderedFindTarget;
+    if (_findInFileQuery.isEmpty) {
+      _findInFileMatchRanges = const <(int, int)>[];
+      _renderedFindMatches = const <MarkdownTextMatch>[];
+    } else {
+      _findInFileMatchRanges = findMatchRanges(
+        currentContent,
+        _findInFileQuery,
+        useRegex: _findInFileUseRegex,
+      );
+      _renderedFindMatches = target == null
+          ? const <MarkdownTextMatch>[]
+          : target.find(
+              findInFilePattern(
+                _findInFileQuery,
+                useRegex: _findInFileUseRegex,
+              ),
+            );
+    }
+    _renderedFindSource = target == null ? null : _findSourceOf(target);
+
+    final count = findInFileMatchCount;
+    if (count == 0) {
+      _findInFileActiveMatchIndex = -1;
+    } else if (resetActive || _findInFileActiveMatchIndex < 0) {
+      _findInFileActiveMatchIndex = 0;
+    } else {
+      _findInFileActiveMatchIndex = _findInFileActiveMatchIndex.clamp(
+        0,
+        count - 1,
+      );
+    }
+    _paintRenderedHighlights();
+  }
+
+  /// Paints the rendered matches on the active file's view, the active one in
+  /// the current-match colour, or clears them outside the rendered view.
+  /// Clears the view painted before when the active file's view is another.
+  void _paintRenderedHighlights() {
+    final target = _renderedFindTarget;
+    final painted = _paintedRenderedFindTarget;
+    if (painted != null && !identical(painted, target)) {
+      painted.clearHighlights();
+      _paintedRenderedFindTarget = null;
+    }
+    if (target == null) return;
+    if (!_isRenderedView || _renderedFindMatches.isEmpty) {
+      target.clearHighlights();
+      _paintedRenderedFindTarget = null;
+      return;
+    }
+    target.setHighlights(
+      _renderedFindMatches,
+      current: _renderedFindMatches.elementAtOrNull(
+        _findInFileActiveMatchIndex,
+      ),
+    );
+    _paintedRenderedFindTarget = target;
   }
 
   void setActiveMatchIndexToLine(int lineNumber) {
@@ -1179,9 +1356,9 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    if (_findInFileMatchOffsets.isEmpty) return;
-    for (int i = 0; i < _findInFileMatchOffsets.length; i++) {
-      final offset = _findInFileMatchOffsets[i];
+    if (_findInFileMatchRanges.isEmpty) return;
+    for (int i = 0; i < _findInFileMatchRanges.length; i++) {
+      final offset = _findInFileMatchRanges[i].$1;
       final line = getLineNumberForOffset(currentContent, offset);
       if (line == lineNumber) {
         _findInFileActiveMatchIndex = i;
@@ -1192,60 +1369,82 @@ class AppState extends ChangeNotifier {
   }
 
   void nextFindMatch() {
-    if (_findInFileMatchOffsets.isEmpty) return;
-    _findInFileActiveMatchIndex =
-        (_findInFileActiveMatchIndex + 1) % _findInFileMatchOffsets.length;
+    final count = findInFileMatchCount;
+    if (count == 0) return;
+    _findInFileActiveMatchIndex = (_findInFileActiveMatchIndex + 1) % count;
     _scrollToActiveMatch();
     notifyListeners();
   }
 
   void prevFindMatch() {
-    if (_findInFileMatchOffsets.isEmpty) return;
+    final count = findInFileMatchCount;
+    if (count == 0) return;
     _findInFileActiveMatchIndex =
-        (_findInFileActiveMatchIndex - 1 + _findInFileMatchOffsets.length) %
-        _findInFileMatchOffsets.length;
+        (_findInFileActiveMatchIndex - 1 + count) % count;
     _scrollToActiveMatch();
     notifyListeners();
   }
 
+  /// Brings the active match into view: the rendered view repaints the
+  /// current match and reveals it (opening a closed `<details>` and scrolling
+  /// to a block that is not built yet), the raw view scrolls to its line.
   void _scrollToActiveMatch() {
-    if (_findInFileActiveMatchIndex < 0 ||
-        _findInFileActiveMatchIndex >= _findInFileMatchOffsets.length) {
+    final index = _findInFileActiveMatchIndex;
+    if (_isRenderedView) {
+      final target = _renderedFindTarget;
+      if (target == null || index < 0 || index >= _renderedFindMatches.length) {
+        return;
+      }
+      _paintRenderedHighlights();
+      unawaited(target.revealMatch(_renderedFindMatches[index]));
       return;
     }
-    final offset = _findInFileMatchOffsets[_findInFileActiveMatchIndex];
+    if (index < 0 || index >= _findInFileMatchRanges.length) {
+      return;
+    }
+    final offset = _findInFileMatchRanges[index].$1;
     final lineNumber = getLineNumberForOffset(currentContent, offset);
     scrollTo(lineNumber, '');
   }
 
-  List<int> findMatchOffsets(
+  /// The pattern Find in File matches with, in both views: [query] ignoring
+  /// case, as a regular expression when [useRegex] is `true` and the query is
+  /// a valid one, else literally.
+  static Pattern findInFilePattern(String query, {bool useRegex = false}) {
+    if (useRegex) {
+      try {
+        return RegExp(query, caseSensitive: false);
+      } on FormatException {
+        // An invalid expression matches literally.
+      }
+    }
+    return RegExp(RegExp.escape(query), caseSensitive: false);
+  }
+
+  /// The `[start, end)` ranges of the non-empty matches of [query] in
+  /// [text], matched with [findInFilePattern].
+  List<(int, int)> findMatchRanges(
     String text,
     String query, {
     bool useRegex = false,
   }) {
-    if (query.isEmpty) return [];
-
-    if (useRegex) {
-      try {
-        final regExp = RegExp(query, caseSensitive: false);
-        return regExp.allMatches(text).map((m) => m.start).toList();
-      } catch (e) {
-        // Fallback to verbatim
-      }
-    }
-
-    final List<int> offsets = [];
-    int start = 0;
-    final lowercaseText = text.toLowerCase();
-    final lowercaseQuery = query.toLowerCase();
-    while (true) {
-      final index = lowercaseText.indexOf(lowercaseQuery, start);
-      if (index == -1) break;
-      offsets.add(index);
-      start = index + query.length;
-    }
-    return offsets;
+    if (query.isEmpty) return const <(int, int)>[];
+    return findInFilePattern(query, useRegex: useRegex)
+        .allMatches(text)
+        .where((m) => m.end > m.start)
+        .map((m) => (m.start, m.end))
+        .toList();
   }
+
+  /// The start offsets of [findMatchRanges].
+  List<int> findMatchOffsets(
+    String text,
+    String query, {
+    bool useRegex = false,
+  }) => <int>[
+    for (final range in findMatchRanges(text, query, useRegex: useRegex))
+      range.$1,
+  ];
 
   int getLineNumberForOffset(String content, int offset) {
     if (offset <= 0) return 1;

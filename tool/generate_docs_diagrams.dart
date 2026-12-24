@@ -4,16 +4,16 @@ import 'dart:io';
 import 'package:pele_dart/pele_dart.dart' as pele;
 
 const pele.PelePalette _lightMermaidPalette = pele.PelePalette(
-  bg: '#f8f8fc',
+  bg: '#f0f0f6',
   fg: '#1a1a2e',
   fgOnLight: '#1a1a2e',
   fgOnDark: '#f8f8fc',
-  muted: '#5a5a78',
+  muted: '#5a5a72',
   line: '#3a3a52',
   surface: '#eef0f8',
   surfaceAlt: '#e4e6f0',
   border: '#9494b8',
-  accent: '#00a080',
+  accent: '#00634f',
   code: '#e8e8f0',
   critical: '#e45756',
   colors: <String>[
@@ -33,7 +33,7 @@ const pele.PelePalette _darkMermaidPalette = pele.PelePalette(
   fg: '#e0e0f0',
   fgOnLight: '#1a1a2e',
   fgOnDark: '#e0e0f0',
-  muted: '#9898b8',
+  muted: '#a8a8c4',
   line: '#c8c8e0',
   surface: '#1e1e30',
   surfaceAlt: '#25253e',

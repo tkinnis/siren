@@ -12,10 +12,13 @@ import 'package:provider/provider.dart';
 import 'package:siren/app_state.dart';
 import 'package:siren/mermaid_zoom_dialog.dart';
 import 'package:siren/rendered_view.dart';
-import 'package:siren/siren_image_builder.dart';
+import 'package:siren/siren_image_fetcher.dart';
+import 'package:siren/siren_svg.dart';
 import 'package:siren/theme.dart';
 import 'package:vector_graphics/vector_graphics_compat.dart';
 import 'package:vector_graphics_compiler/vector_graphics_compiler.dart' as vg;
+
+import 'support/siren_harness.dart';
 
 const String _sampleSvg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120">
@@ -92,6 +95,21 @@ class _FakeAppState extends ChangeNotifier implements AppState {
 
   @override
   String getFileContent(String path) => currentContent;
+
+  @override
+  final SirenImageFetcher imageFetcher = FixtureImageFetcher({});
+
+  @override
+  void attachRenderedFindTarget(
+    String filePath,
+    MarkdownController controller,
+  ) {}
+
+  @override
+  void detachRenderedFindTarget(
+    String filePath,
+    MarkdownController controller,
+  ) {}
 
   @override
   void increaseFontSize() {
@@ -391,8 +409,8 @@ void main() {
     );
   });
 
-  group('SirenImageBuilder SVG Badge Compilation & Payload Detection', () {
-    test('compileSvgBadge compiles modern Shields.io SVG badges with 11px scaled text and inlined base64 logos', () {
+  group('SVG Badge Compilation & Payload Detection', () {
+    test('SirenSvg compiles modern Shields.io SVG badges with 11px scaled text and inlined base64 logos', () async {
       const modernFlutterBadgeSvg =
           '<svg xmlns="http://www.w3.org/2000/svg" width="107" height="20" role="img" aria-label="Flutter: 3.47+">'
           '<title>Flutter: 3.47+</title>'
@@ -426,13 +444,12 @@ void main() {
           '</g>'
           '</svg>';
 
-      final compiled = SirenImageBuilder.compileSvgBadge(modernFlutterBadgeSvg);
-      expect(compiled, isNotNull);
-      expect(compiled!.compiledBytes, isNotEmpty);
-      expect(compiled.width, 107.0);
-      expect(compiled.height, 20.0);
+      final badge = SirenSvg(modernFlutterBadgeSvg);
+      await badge.compiled;
+      expect(badge.graphic, isNotEmpty);
+      expect(badge.naturalSize, const Size(107, 20));
 
-      final instructions = vg.parseWithoutOptimizers(compiled.normalizedSvg);
+      final instructions = vg.parseWithoutOptimizers(badge.normalizedXml);
       expect(instructions.text, hasLength(2));
       expect(instructions.textPositions, hasLength(4));
       for (final textConfig in instructions.text) {
@@ -450,7 +467,7 @@ void main() {
       expect(instructions.paths.length, greaterThanOrEqualTo(4));
     });
 
-    test('isSvgPayload detects SVG by Content-Type or bytes and rejects binary raster magic bytes', () {
+    test('isSvg detects SVG by Content-Type or bytes and rejects binary raster magic bytes', () {
       final rawSvgBytes = Uint8List.fromList(
         utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
       );
@@ -471,24 +488,21 @@ void main() {
       ]);
 
       expect(
-        SirenImageBuilder.isSvgPayload(
+        SirenSvg.isSvg(
           contentType: 'image/svg+xml; charset=utf-8',
           bytes: rawSvgBytes,
         ),
         isTrue,
       );
       expect(
-        SirenImageBuilder.isSvgPayload(
+        SirenSvg.isSvg(
           contentType: 'application/octet-stream',
           bytes: xmlPrologSvgBytes,
         ),
         isTrue,
       );
       expect(
-        SirenImageBuilder.isSvgPayload(
-          contentType: 'image/png',
-          bytes: pngMagicBytes,
-        ),
+        SirenSvg.isSvg(contentType: 'image/png', bytes: pngMagicBytes),
         isFalse,
       );
     });

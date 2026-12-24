@@ -16,7 +16,6 @@ class FindInFileBar extends StatefulWidget {
 class _FindInFileBarState extends State<FindInFileBar> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
-  final FocusNode _keyboardFocusNode = FocusNode();
 
   @override
   void initState() {
@@ -34,12 +33,17 @@ class _FindInFileBarState extends State<FindInFileBar> {
     });
   }
 
+  /// Takes over a query set outside the bar, such as the one of a tapped
+  /// Global Search result, with the caret after it.
   @override
-  void didUpdateWidget(FindInFileBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final appState = Provider.of<AppState>(context, listen: false);
-    if (_controller.text != appState.findInFileQuery) {
-      _controller.text = appState.findInFileQuery;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final query = Provider.of<AppState>(context).findInFileQuery;
+    if (_controller.text != query) {
+      _controller.value = TextEditingValue(
+        text: query,
+        selection: TextSelection.collapsed(offset: query.length),
+      );
     }
   }
 
@@ -47,23 +51,48 @@ class _FindInFileBarState extends State<FindInFileBar> {
   void dispose() {
     _controller.dispose();
     _focusNode.dispose();
-    _keyboardFocusNode.dispose();
     super.dispose();
   }
 
-  void _onKey(KeyEvent event) {
+  /// Moves one match forward, or one back while Shift is held.
+  void _stepMatch() {
     final appState = Provider.of<AppState>(context, listen: false);
-    if (event is KeyDownEvent) {
-      if (event.logicalKey == LogicalKeyboardKey.escape) {
-        appState.hideFindInFile();
-      } else if (event.logicalKey == LogicalKeyboardKey.enter) {
-        if (HardwareKeyboard.instance.isShiftPressed) {
-          appState.prevFindMatch();
-        } else {
-          appState.nextFindMatch();
-        }
-      }
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      appState.prevFindMatch();
+    } else {
+      appState.nextFindMatch();
     }
+  }
+
+  /// Steps on Enter and closes the bar on Escape, before the text input sees
+  /// either key: a key handled here is never also submitted to the field.
+  ///
+  /// Both keys belong to the input method while it is composing.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final composing = _controller.value.composing;
+    if (event is KeyUpEvent || (composing.isValid && !composing.isCollapsed)) {
+      return KeyEventResult.ignored;
+    }
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
+        _stepMatch();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.escape:
+        Provider.of<AppState>(context, listen: false).hideFindInFile();
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
+    }
+  }
+
+  /// Steps for an Enter that reaches the field as a submit, which happens
+  /// only when [_onKey] left the key alone: an input method that commits its
+  /// text on Enter can pass the key on.
+  ///
+  /// Replaces the field's own handling, which gives up the focus.
+  void _onSubmit() {
+    _controller.clearComposing();
+    _stepMatch();
   }
 
   @override
@@ -71,15 +100,15 @@ class _FindInFileBarState extends State<FindInFileBar> {
     final appState = context.watch<AppState>();
     final sirenColors = Theme.of(context).extension<SirenColors>()!;
 
-    final matchesCount = appState.findInFileMatchOffsets.length;
+    final matchesCount = appState.findInFileMatchCount;
     final activeIndex = appState.findInFileActiveMatchIndex;
     final countText = matchesCount > 0
         ? '${activeIndex + 1} of $matchesCount'
         : 'No results';
 
-    return KeyboardListener(
-      focusNode: _keyboardFocusNode,
-      onKeyEvent: _onKey,
+    // The bar is one tap region with its field, so a click on its buttons
+    // leaves the field focused.
+    return TextFieldTapRegion(
       child: Container(
         height: 38,
         decoration: BoxDecoration(
@@ -101,20 +130,22 @@ class _FindInFileBarState extends State<FindInFileBar> {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: TextField(
-                controller: _controller,
-                focusNode: _focusNode,
-                style: const TextStyle(fontSize: 13),
-                decoration: const InputDecoration(
-                  hintText: 'Find in file...',
-                  border: InputBorder.none,
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(vertical: 8),
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onKeyEvent: _onKey,
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focusNode,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    hintText: 'Find in file...',
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onEditingComplete: _onSubmit,
                 ),
-                onSubmitted: (_) {
-                  // Handled by KeyboardListener or standard Enter
-                  appState.nextFindMatch();
-                },
               ),
             ),
             if (_controller.text.isNotEmpty) ...[

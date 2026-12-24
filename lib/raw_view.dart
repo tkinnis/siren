@@ -2,13 +2,14 @@ import 'dart:async';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:flutter_highlighter/themes/github.dart';
-import 'package:flutter_highlighter/themes/dracula.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:highlighter/highlighter.dart' show highlight, Node;
+import 'package:markdown_engine_flutter/markdown_engine_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'app_state.dart';
+import 'code_highlight.dart';
+import 'code_palette.dart';
+import 'find_highlight.dart';
+import 'theme.dart';
 
 class MarkdownRawView extends StatefulWidget {
   final String filePath;
@@ -19,8 +20,17 @@ class MarkdownRawView extends StatefulWidget {
 }
 
 class _MarkdownRawViewState extends State<MarkdownRawView> {
+  /// The space above the first line and below the last one.
+  static const double _verticalInset = 24.0;
+
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _textKey = GlobalKey();
+  int _lineCount = 1;
   StreamSubscription? _navSubscription;
+
+  // The highlighted source, kept so a step through the matches repaints them
+  // without highlighting the file again.
+  ({String content, Brightness brightness, List<TextSpan> spans})? _highlighted;
 
   @override
   void initState() {
@@ -43,19 +53,31 @@ class _MarkdownRawViewState extends State<MarkdownRawView> {
     final appState = context.read<AppState>();
     _navSubscription = appState.navigationStream.listen((event) {
       if (_scrollController.hasClients) {
-        final lineHeight = appState.fontSize * 1.5;
-        // Center the target line if possible
-        final viewportHeight = _scrollController.position.viewportDimension;
-        final targetOffset =
-            (event.lineNumber * lineHeight) - (viewportHeight / 3);
-
         _scrollController.animateTo(
-          targetOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
+          _offsetOfLine(event.lineNumber),
           duration: const Duration(milliseconds: 300),
           curve: Curves.easeInOut,
         );
       }
     });
+  }
+
+  /// The scroll offset that puts the top of the source line [lineNumber],
+  /// counted from one, a third of the way down the view, or as near as the
+  /// ends of the file allow.
+  ///
+  /// Every line is one strut tall, so the line pitch is the height the text is
+  /// laid out in over the number of its lines, whatever the platform's font
+  /// and text settings are.
+  double _offsetOfLine(int lineNumber) {
+    final position = _scrollController.position;
+    final text = _textKey.currentContext!.findRenderObject()! as RenderBox;
+    final pitch = text.size.height / _lineCount;
+    final lineTop = _verticalInset + (lineNumber - 1) * pitch;
+    return (lineTop - position.viewportDimension / 3).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
   }
 
   void _restoreScrollPosition() {
@@ -68,14 +90,7 @@ class _MarkdownRawViewState extends State<MarkdownRawView> {
 
       final pending = appState.pendingScrollTarget;
       if (pending != null) {
-        final lineHeight = appState.fontSize * 1.5;
-        final viewportHeight = _scrollController.position.viewportDimension;
-        final targetOffset =
-            (pending.lineNumber * lineHeight) - (viewportHeight / 3);
-
-        _scrollController.jumpTo(
-          targetOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
-        );
+        _scrollController.jumpTo(_offsetOfLine(pending.lineNumber));
         appState.clearPendingScrollTarget();
         return;
       }
@@ -91,74 +106,29 @@ class _MarkdownRawViewState extends State<MarkdownRawView> {
     appState.setScrollOffset(widget.filePath, _scrollController.offset);
   }
 
-  // Helper to convert highlighter nodes to TextSpan
-  TextSpan _buildTextSpan(
-    String source,
-    List<Node> nodes,
-    Map<String, TextStyle> theme,
-    _SearchState? searchState,
-  ) {
-    if (nodes.isEmpty) {
-      if (searchState != null && searchState.query.isNotEmpty) {
-        return TextSpan(
-          style: theme['root'],
-          children: _buildSearchHighlightSpans(
-            source,
-            searchState.query,
-            theme['root'] ?? const TextStyle(),
-            searchState.activeIndex,
-            () => searchState.matchCounter++,
-            useRegex: searchState.useRegex,
-          ),
-        );
-      }
-      return TextSpan(text: source, style: theme['root']);
-    }
-
-    return TextSpan(
-      style: theme['root'],
-      children: nodes.map((node) {
-        return _convertNode(node, theme, searchState);
-      }).toList(),
-    );
-  }
-
-  TextSpan _convertNode(
-    Node node,
-    Map<String, TextStyle> theme,
-    _SearchState? searchState,
-  ) {
-    final style = theme[node.className] ?? const TextStyle();
-    if (node.children == null) {
-      final value = node.value;
-      if (value == null) return const TextSpan();
-      if (searchState != null && searchState.query.isNotEmpty) {
-        return TextSpan(
-          children: _buildSearchHighlightSpans(
-            value,
-            searchState.query,
-            style,
-            searchState.activeIndex,
-            () => searchState.matchCounter++,
-            useRegex: searchState.useRegex,
-          ),
-        );
-      }
-      return TextSpan(text: value, style: style);
-    }
-    return TextSpan(
-      style: style,
-      children: node.children!
-          .map((n) => _convertNode(n, theme, searchState))
-          .toList(),
-    );
-  }
-
   @override
   void dispose() {
     _navSubscription?.cancel();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  List<TextSpan> _spansFor(String content, Brightness brightness) {
+    if (_highlighted
+        case (
+          content: final held,
+          brightness: final heldBrightness,
+          :final spans,
+        )
+        when held == content && heldBrightness == brightness) {
+      return spans;
+    }
+    final spans = highlightedSpans(
+      highlightCode(content, 'markdown'),
+      highlightTheme(brightness),
+    );
+    _highlighted = (content: content, brightness: brightness, spans: spans);
+    return spans;
   }
 
   @override
@@ -169,60 +139,35 @@ class _MarkdownRawViewState extends State<MarkdownRawView> {
     final fontSize = context.select<AppState, double>(
       (state) => state.fontSize,
     );
-    final findQuery = context.select<AppState, String>(
-      (state) => state.findInFileQuery,
+    final findRanges = context.select<AppState, List<(int, int)>>(
+      (state) => state.isFindInFileVisible
+          ? state.findInFileMatchRanges
+          : const <(int, int)>[],
     );
     final activeMatchIndex = context.select<AppState, int>(
       (state) => state.findInFileActiveMatchIndex,
     );
-    final isFindVisible = context.select<AppState, bool>(
-      (state) => state.isFindInFileVisible,
-    );
-    final useRegex = context.select<AppState, bool>(
-      (state) => state.findInFileUseRegex,
-    );
 
-    final searchState = (isFindVisible && findQuery.isNotEmpty)
-        ? _SearchState(findQuery, activeMatchIndex, useRegex)
-        : null;
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final background = Theme.of(context).extension<SirenColors>()!.codeBlockBg!;
 
-    // Use standard themes directly instead of SirenTheme.showcase...
-    // because we need the raw map for manual span building
-    final Map<String, TextStyle> baseTheme = isDark
-        ? draculaTheme
-        : githubTheme;
-
-    // Extract background color from theme or fallback
-    final backgroundColor =
-        baseTheme['root']?.backgroundColor ??
-        (isDark ? const Color(0xFF1a1a2e) : const Color(0xFFf8f8fc));
-
-    // Create a modified theme where the root style has no background color.
-    // This is critical because SelectableText paints selection BEHIND the text.
-    // If the text has an opaque background, the selection is hidden.
-    final Map<String, TextStyle> theme = Map.from(baseTheme);
-    if (theme.containsKey('root')) {
-      theme['root'] = theme['root']!.copyWith(
-        backgroundColor: Colors.transparent,
-      );
-    }
-
-    // Parse syntax
-    final ast = highlight.parse(content, language: 'markdown');
-
-    // Create text style merging font and theme root style
-    final baseTextStyle = GoogleFonts.firaCode(fontSize: fontSize);
-    final textStyle = baseTextStyle.merge(theme['root']).copyWith(height: 1.5);
-    final gutterStyle = baseTextStyle.copyWith(
+    final codeStyle = SirenTheme.markdownTheme(
+      brightness,
+      fontSize,
+    ).codeTextStyle(fontSizeOverride: fontSize);
+    final gutterStyle = codeStyle.copyWith(
       color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.4),
-      height: 1.5,
     );
+    // Gives every line of the text and of the gutter one height, so a line
+    // drawn in a fallback font does not move the lines below it away from
+    // their numbers.
+    final strut = StrutStyle.fromTextStyle(codeStyle, forceStrutHeight: true);
 
-    final lineCount = content.split('\n').length;
+    _lineCount = content.split('\n').length;
     final lineNumbers = List.generate(
-      lineCount,
+      _lineCount,
       (i) => (i + 1).toString(),
     ).join('\n');
 
@@ -234,166 +179,84 @@ class _MarkdownRawViewState extends State<MarkdownRawView> {
         return false;
       },
       child: Container(
-        color: backgroundColor,
+        color: background,
         constraints: const BoxConstraints.expand(),
-        child: SingleChildScrollView(
-          controller: _scrollController,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Gutter
-              Container(
-                padding: const EdgeInsets.only(
-                  left: 16.0,
-                  right: 16.0,
-                  top: 24.0,
-                  bottom: 24.0,
-                ),
-                decoration: BoxDecoration(
-                  color: (isDark ? Colors.black : Colors.grey).withValues(
-                    alpha: 0.05,
+        child: SelectionArea(
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Gutter
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16.0,
+                    vertical: _verticalInset,
                   ),
-                  border: Border(
-                    right: BorderSide(
-                      color: (isDark ? Colors.white : Colors.black).withValues(
-                        alpha: 0.1,
+                  decoration: BoxDecoration(
+                    color: (isDark ? Colors.black : Colors.grey).withValues(
+                      alpha: 0.05,
+                    ),
+                    border: Border(
+                      right: BorderSide(
+                        color: (isDark ? Colors.white : Colors.black)
+                            .withValues(alpha: 0.1),
                       ),
                     ),
                   ),
-                ),
-                child: Text(
-                  lineNumbers,
-                  style: gutterStyle,
-                  textAlign: TextAlign.right,
-                ),
-              ),
-              // Content
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16.0,
-                    vertical: 24.0,
-                  ),
-                  child: SelectableText.rich(
-                    _buildTextSpan(content, ast.nodes!, theme, searchState),
-                    style: textStyle,
+                  child: SelectionContainer.disabled(
+                    child: MarkdownRichText(
+                      lineNumbers,
+                      style: gutterStyle,
+                      strutStyle: strut,
+                      textAlign: TextAlign.right,
+                    ),
                   ),
                 ),
-              ),
-            ],
+                // Content
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16.0,
+                      vertical: _verticalInset,
+                    ),
+                    child: MarkdownRichText.rich(
+                      key: _textKey,
+                      TextSpan(
+                        style: highlightTheme(brightness)['root'],
+                        children: paintFindRanges(
+                          _spansFor(content, brightness),
+                          findRanges,
+                          current:
+                              activeMatchIndex >= 0 &&
+                                  activeMatchIndex < findRanges.length
+                              ? findRanges[activeMatchIndex]
+                              : null,
+                          matchColor: SirenTheme.findMatchColor,
+                          currentColor: SirenTheme.currentFindMatchColor,
+                          matchForeground: markdownTextOnFill(
+                            fill: SirenTheme.findMatchColor,
+                            surface: background,
+                          ),
+                          currentForeground: markdownTextOnFill(
+                            fill: SirenTheme.currentFindMatchColor,
+                            surface: background,
+                          ),
+                        ),
+                      ),
+                      style: codeStyle,
+                      strutStyle: strut,
+                      softWrap: false,
+                      codeTabStops: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
-}
-
-class _SearchState {
-  final String query;
-  final int activeIndex;
-  final bool useRegex;
-  int matchCounter = 0;
-  _SearchState(this.query, this.activeIndex, this.useRegex);
-}
-
-List<InlineSpan> _buildSearchHighlightSpans(
-  String text,
-  String query,
-  TextStyle style,
-  int activeIndex,
-  int Function() getAndIncrementMatchIndex, {
-  bool useRegex = false,
-}) {
-  if (query.isEmpty) {
-    return [TextSpan(text: text, style: style)];
-  }
-
-  // Parse regex if needed
-  RegExp? regExp;
-  if (useRegex) {
-    try {
-      regExp = RegExp(query, caseSensitive: false);
-    } catch (_) {
-      // Fallback to verbatim
-    }
-  }
-
-  final List<InlineSpan> spans = [];
-
-  if (regExp != null) {
-    final matches = regExp.allMatches(text);
-    int start = 0;
-
-    for (final match in matches) {
-      if (match.start > start) {
-        spans.add(
-          TextSpan(text: text.substring(start, match.start), style: style),
-        );
-      }
-
-      final matchText = match.group(0) ?? '';
-      final currentMatchIdx = getAndIncrementMatchIndex();
-      final isActive = currentMatchIdx == activeIndex;
-
-      spans.add(
-        TextSpan(
-          text: matchText,
-          style: style.copyWith(
-            backgroundColor: isActive
-                ? Colors.orange.withValues(alpha: 0.8)
-                : Colors.yellow.withValues(alpha: 0.4),
-            color: Colors.black,
-          ),
-        ),
-      );
-
-      start = match.end;
-    }
-
-    if (start < text.length) {
-      spans.add(TextSpan(text: text.substring(start), style: style));
-    }
-    return spans;
-  }
-
-  // Verbatim search fallback
-  final List<InlineSpan> spansVerbatim = [];
-  final lowercaseText = text.toLowerCase();
-  final lowercaseQuery = query.toLowerCase();
-  int start = 0;
-
-  while (true) {
-    final index = lowercaseText.indexOf(lowercaseQuery, start);
-    if (index == -1) {
-      spansVerbatim.add(TextSpan(text: text.substring(start), style: style));
-      break;
-    }
-
-    if (index > start) {
-      spansVerbatim.add(
-        TextSpan(text: text.substring(start, index), style: style),
-      );
-    }
-
-    final matchText = text.substring(index, index + query.length);
-    final currentMatchIdx = getAndIncrementMatchIndex();
-    final isActive = currentMatchIdx == activeIndex;
-
-    spansVerbatim.add(
-      TextSpan(
-        text: matchText,
-        style: style.copyWith(
-          backgroundColor: isActive
-              ? Colors.orange.withValues(alpha: 0.8)
-              : Colors.yellow.withValues(alpha: 0.4),
-          color: Colors.black,
-        ),
-      ),
-    );
-
-    start = index + query.length;
-  }
-
-  return spansVerbatim;
 }

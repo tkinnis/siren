@@ -7,9 +7,9 @@ import 'package:tex_math/tex_math.dart';
 const Map<TexMathColorRole, String> _lightMathColors =
     <TexMathColorRole, String>{
       TexMathColorRole.foreground: '#1a1a2e',
-      TexMathColorRole.accent: '#00a080',
+      TexMathColorRole.accent: '#00634f',
       TexMathColorRole.error: '#dc2626',
-      TexMathColorRole.muted: '#5a5a78',
+      TexMathColorRole.muted: '#5a5a72',
     };
 
 const Map<TexMathColorRole, String> _darkMathColors =
@@ -17,7 +17,7 @@ const Map<TexMathColorRole, String> _darkMathColors =
       TexMathColorRole.foreground: '#e0e0f0',
       TexMathColorRole.accent: '#00d4aa',
       TexMathColorRole.error: '#f87171',
-      TexMathColorRole.muted: '#9898b8',
+      TexMathColorRole.muted: '#a8a8c4',
     };
 
 String _maskNonProse(String markdown) {

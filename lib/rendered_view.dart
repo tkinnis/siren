@@ -4,16 +4,19 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_highlighter/flutter_highlighter.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:markdown_engine_flutter/markdown_engine_flutter.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
+import 'code_highlight.dart';
+import 'code_palette.dart';
+import 'find_highlight.dart';
 import 'mermaid_zoom_dialog.dart';
 import 'siren_image_builder.dart';
+import 'siren_image_fetcher.dart';
+import 'siren_markdown_options.dart';
 import 'theme.dart';
 
 class RenderedView extends StatefulWidget {
@@ -25,16 +28,15 @@ class RenderedView extends StatefulWidget {
 }
 
 class _RenderedViewState extends State<RenderedView> {
-  static const MarkdownUrlPolicy _sirenUrlPolicy = MarkdownUrlPolicy(
-    allowedSchemes: <String>{'http', 'https', 'mailto', 'file'},
-    allowRelative: true,
-    allowFragments: true,
-    allowSafeImageDataUrls: true,
-  );
-
   final ScrollController _scrollController = ScrollController();
   final MarkdownController _markdownController = MarkdownController();
   StreamSubscription<({int lineNumber, String text})>? _navSubscription;
+  AppState? _appState;
+
+  // Held between builds, so a rebuild for a new font size, theme or scroll
+  // position hands the engine the delegates it already has.
+  SirenImageBuilder? _imageBuilder;
+  MarkdownBuilderDelegates? _delegates;
 
   @override
   void initState() {
@@ -46,6 +48,11 @@ class _RenderedViewState extends State<RenderedView> {
   void didUpdateWidget(RenderedView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filePath != widget.filePath) {
+      _appState?.detachRenderedFindTarget(
+        oldWidget.filePath,
+        _markdownController,
+      );
+      _appState?.attachRenderedFindTarget(widget.filePath, _markdownController);
       _restoreScrollPosition();
     }
   }
@@ -55,12 +62,17 @@ class _RenderedViewState extends State<RenderedView> {
     super.didChangeDependencies();
     _navSubscription?.cancel();
     final appState = context.read<AppState>();
+    if (!identical(appState, _appState)) {
+      _appState?.detachRenderedFindTarget(widget.filePath, _markdownController);
+      _appState = appState;
+      appState.attachRenderedFindTarget(widget.filePath, _markdownController);
+    }
     _navSubscription = appState.navigationStream.listen((event) {
       if (!mounted) return;
       if (event.text.isNotEmpty) {
         unawaited(_navigateToTarget(event.text, event.lineNumber));
       } else {
-        unawaited(_markdownController.scrollToLine(event.lineNumber + 1));
+        unawaited(_markdownController.scrollToLine(event.lineNumber));
       }
     });
   }
@@ -76,8 +88,8 @@ class _RenderedViewState extends State<RenderedView> {
         break;
       }
     }
-    if (lineNumber >= 0) {
-      await _markdownController.scrollToLine(lineNumber + 1);
+    if (lineNumber >= 1) {
+      await _markdownController.scrollToLine(lineNumber);
     }
   }
 
@@ -173,6 +185,7 @@ class _RenderedViewState extends State<RenderedView> {
   @override
   void dispose() {
     _navSubscription?.cancel();
+    _appState?.detachRenderedFindTarget(widget.filePath, _markdownController);
     _markdownController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -193,57 +206,9 @@ class _RenderedViewState extends State<RenderedView> {
       _safeExplorerRootPath,
     );
 
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final sirenColors = theme.extension<SirenColors>();
-    final basePath = p.dirname(widget.filePath);
-
-    final sirenImageBuilder = SirenImageBuilder(
-      basePath: basePath,
-      explorerRootPath: explorerRootPath,
-    );
-
-    final codeBg =
-        sirenColors?.codeBg ?? theme.colorScheme.surfaceContainerHighest;
-    final dividerColor = sirenColors?.divider ?? theme.colorScheme.outline;
-    final sidebarBg =
-        sirenColors?.sidebarBg ?? theme.colorScheme.surfaceContainer;
-    final quoteBorder = sirenColors?.quoteBorder ?? theme.colorScheme.primary;
-
-    final markdownTheme = MarkdownThemeData(
-      brightness: theme.brightness,
-      foreground: theme.colorScheme.onSurface,
-      muted: theme.colorScheme.onSurfaceVariant,
-      accent: theme.colorScheme.primary,
-      linkColor: theme.colorScheme.primary,
-      codeBackground: codeBg,
-      codeForeground: theme.colorScheme.onSurface,
-      border: dividerColor,
-      blockquoteBorder: quoteBorder,
-      blockquoteBackground: sidebarBg,
-      tableBorder: dividerColor,
-      tableHeaderBackground: sidebarBg,
-      tableStripeBackground: sidebarBg.withValues(alpha: 0.45),
-      highlightFill: isDark
-          ? Colors.yellow.withValues(alpha: 0.3)
-          : Colors.yellow.withValues(alpha: 0.5),
-      alertPalette: isDark
-          ? const MarkdownAlertPalette.dark()
-          : const MarkdownAlertPalette.light(),
-      fontSize: fontSize,
-      lineHeight: 1.6,
-      codeFontSize: fontSize * 0.9,
-      codeLineHeight: 1.45,
-      blockSpacing: 12.0,
-      h1Scale: 2.25,
-      h2Scale: 1.75,
-      h3Scale: 1.5,
-      h4Scale: 1.25,
-      h5Scale: 1.0,
-      h6Scale: 0.875,
-      headingLineHeight: 1.25,
-      fontFamily: theme.textTheme.bodyMedium?.fontFamily,
-      codeFontFamily: GoogleFonts.firaCode().fontFamily,
+    final markdownTheme = SirenTheme.markdownTheme(
+      Theme.of(context).brightness,
+      fontSize,
     );
 
     return NotificationListener<ScrollNotification>(
@@ -253,73 +218,128 @@ class _RenderedViewState extends State<RenderedView> {
         }
         return false;
       },
-      child: MarkdownView(
-        content,
-        options: const MarkdownOptions(urlPolicy: _sirenUrlPolicy),
-        controller: _markdownController,
-        theme: markdownTheme,
-        showFrontmatter: showFrontmatter,
-        selectable: true,
-        padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 24.0),
-        scrollController: _scrollController,
-        delegates: MarkdownBuilderDelegates(
-          imagePolicy: MarkdownImagePolicy.load,
-          urlPolicy: _sirenUrlPolicy,
-          autoScrollToAnchors: true,
-          onTapLink: (destination, title) {
-            unawaited(_handleTapLink(destination, title));
-          },
-          imageBuilder: sirenImageBuilder.build,
-          codeBlockBuilder: (ctx, node) {
-            final codeTheme = isDark
-                ? SirenTheme.showcaseDarkTheme
-                : SirenTheme.showcaseLightTheme;
-            return _CodeBlockView(
-              code: node.literal,
-              language: node.language ?? '',
-              theme: codeTheme,
-              sirenColors: sirenColors,
-              fontSize: fontSize,
-            );
-          },
-          onTapMermaid: (ctx, diagram) {
-            unawaited(MermaidZoomDialog.show(ctx, diagram: diagram));
-          },
+      // Around the view, so an image builder reads the theme the view draws
+      // in from its own context.
+      child: MarkdownTheme(
+        data: markdownTheme,
+        child: MarkdownView(
+          content,
+          options: SirenMarkdownOptions.options,
+          controller: _markdownController,
+          showFrontmatter: showFrontmatter,
+          selectable: true,
+          renderOptions: SirenMarkdownOptions.renderOptions,
+          padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 24.0),
+          scrollController: _scrollController,
+          delegates: _delegatesFor(
+            basePath: p.dirname(widget.filePath),
+            explorerRootPath: explorerRootPath,
+            fetcher: context.select<AppState, SirenImageFetcher>(
+              (appState) => appState.imageFetcher,
+            ),
+          ),
         ),
       ),
     );
   }
+
+  /// The builders of the view, the same object until [basePath],
+  /// [explorerRootPath] or [fetcher] changes.
+  MarkdownBuilderDelegates _delegatesFor({
+    required String basePath,
+    required String? explorerRootPath,
+    required SirenImageFetcher fetcher,
+  }) {
+    final held = _delegates;
+    if (held != null &&
+        _imageBuilder?.basePath == basePath &&
+        _imageBuilder?.explorerRootPath == explorerRootPath &&
+        _imageBuilder?.fetcher == fetcher) {
+      return held;
+    }
+    final imageBuilder = _imageBuilder = SirenImageBuilder(
+      basePath: basePath,
+      explorerRootPath: explorerRootPath,
+      fetcher: fetcher,
+    );
+    return _delegates = MarkdownBuilderDelegates(
+      imagePolicy: MarkdownImagePolicy.load,
+      autoScrollToAnchors: true,
+      onTapLink: _onTapLink,
+      imageRequestBuilder: imageBuilder.build,
+      codeBlockBuilder: _buildCodeBlock,
+      onTapMermaid: _onTapMermaid,
+    );
+  }
+
+  void _onTapLink(String destination, String? title) =>
+      unawaited(_handleTapLink(destination, title));
+
+  static Widget _buildCodeBlock(BuildContext context, CodeBlockNode node) =>
+      _CodeBlockView(node: node);
+
+  static void _onTapMermaid(
+    BuildContext context,
+    MarkdownMermaidDiagram diagram,
+  ) => unawaited(MermaidZoomDialog.show(context, diagram: diagram));
 }
 
-class _CodeBlockView extends StatelessWidget {
-  final String code;
-  final String language;
-  final Map<String, TextStyle> theme;
-  final SirenColors? sirenColors;
-  final double fontSize;
+/// A fenced or indented code block: a language header with a Copy button
+/// over the syntax-highlighted code.
+///
+/// The code is laid out as the engine lays out its own code blocks: a line
+/// too wide for the view scrolls sideways, a tab reaches the next stop of
+/// eight columns, and Find in File paints its matches in it. The text style
+/// around the block (the weight of an enclosing `<b>`, say) applies under the
+/// code's own.
+class _CodeBlockView extends StatefulWidget {
+  final CodeBlockNode node;
 
-  const _CodeBlockView({
-    required this.code,
-    required this.language,
-    required this.theme,
-    required this.sirenColors,
-    required this.fontSize,
-  });
+  const _CodeBlockView({required this.node});
+
+  @override
+  State<_CodeBlockView> createState() => _CodeBlockViewState();
+}
+
+class _CodeBlockViewState extends State<_CodeBlockView> {
+  // The highlighted code, parsed once per code, language and brightness.
+  TextSpan? _codeSpan;
+  Brightness? _codeBrightness;
+
+  @override
+  void didUpdateWidget(_CodeBlockView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.node.literal != widget.node.literal ||
+        oldWidget.node.language != widget.node.language) {
+      _codeSpan = null;
+    }
+  }
+
+  TextSpan _codeSpanFor(String code, String language, Brightness brightness) {
+    final held = _codeSpan;
+    if (held != null && _codeBrightness == brightness) return held;
+    final theme = highlightTheme(brightness);
+    _codeBrightness = brightness;
+    return _codeSpan = TextSpan(
+      // The card paints the fill behind the code.
+      style: theme['root'],
+      children: highlightedSpans(highlightCode(code, language), theme),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final materialTheme = Theme.of(context);
-    final cleanCode = code.endsWith('\n')
-        ? code.substring(0, code.length - 1)
-        : code;
-
-    // Use transparent background for the highlight view so selection is visible
-    final Map<String, TextStyle> transparentTheme = Map.from(theme);
-    if (transparentTheme.containsKey('root')) {
-      transparentTheme['root'] = transparentTheme['root']!.copyWith(
-        backgroundColor: Colors.transparent,
-      );
-    }
+    final sirenColors = materialTheme.extension<SirenColors>();
+    final markdownTheme = SirenTheme.markdownTheme(
+      materialTheme.brightness,
+      context.select<AppState, double>((state) => state.fontSize),
+    );
+    final literal = widget.node.literal;
+    final cleanCode = literal.endsWith('\n')
+        ? literal.substring(0, literal.length - 1)
+        : literal;
+    final language = widget.node.language ?? '';
 
     final dividerColor =
         sirenColors?.divider ?? materialTheme.colorScheme.outline;
@@ -399,12 +419,18 @@ class _CodeBlockView extends StatelessWidget {
               ),
             ),
           ),
-          HighlightView(
-            cleanCode,
-            language: language,
-            theme: transparentTheme,
+          MarkdownHorizontalOverflowBox(
+            key: ValueKey<String>('code-block-text-${widget.node.blockId}'),
+            theme: markdownTheme,
+            showScrollbar:
+                SirenMarkdownOptions.renderOptions.horizontalScrollbar,
             padding: const EdgeInsets.all(16),
-            textStyle: GoogleFonts.firaCode(fontSize: fontSize * 0.9),
+            child: MarkdownRichText.rich(
+              _codeSpanFor(cleanCode, language, materialTheme.brightness),
+              style: markdownTheme.codeTextStyle(),
+              softWrap: false,
+              codeTabStops: true,
+            ),
           ),
         ],
       ),

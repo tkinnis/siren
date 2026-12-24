@@ -312,7 +312,7 @@ class _MermaidZoomDialogState extends State<MermaidZoomDialog> {
 
     final canvasBg =
         sirenColors?.codeBlockBg ??
-        (isDark ? const Color(0xFF141424) : const Color(0xFFf8f8fc));
+        (isDark ? const Color(0xFF141424) : const Color(0xFFf0f0f6));
     final headerBg =
         sirenColors?.codeBlockHeaderBg ?? sirenColors?.sidebarBg ?? canvasBg;
     final borderColor = sirenColors?.divider ?? theme.colorScheme.outline;

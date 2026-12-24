@@ -20,19 +20,21 @@
       --bg-surface: #f8f8fc;
       --bg-surface-container: #e8e8f0;
       --bg-code: #e8e8f0;
-      --bg-code-block: #f8f8fc;
+      --bg-code-block: #f0f0f6;
       --bg-code-block-header: #e4e6f0;
       --text-body: #1a1a2e;
       --text-muted: #3a3a52;
+      --prose-muted: #5a5a72;
+      --link-color: #00634f;
       --border-color: #d0d0e0;
       --divider-color: #e0e0ec;
-      --quote-border: #00a080;
+      --quote-border: #d0d0e0;
       --syn-keyword: #8040a0;
       --syn-function: #2060c0;
-      --syn-string: #208050;
-      --syn-comment: #8a8aa2;
-      --syn-number: #c07000;
-      --syn-type: #00a080;
+      --syn-string: #1c7046;
+      --syn-comment: #62627c;
+      --syn-number: #995200;
+      --syn-type: #00705a;
       --shadow-sm: 0 2px 8px rgba(26, 26, 46, 0.06);
       --shadow-md: 0 8px 24px rgba(26, 26, 46, 0.12);
     }
@@ -48,13 +50,15 @@
       --bg-code-block-header: #1e1e30;
       --text-body: #e0e0f0;
       --text-muted: #c8c8e0;
+      --prose-muted: #a8a8c4;
+      --link-color: #00d4aa;
       --border-color: #3d3d5c;
       --divider-color: #2d2d4a;
-      --quote-border: #00d4aa;
+      --quote-border: #3d3d5c;
       --syn-keyword: #b86bff;
       --syn-function: #6bb8ff;
       --syn-string: #6bffb8;
-      --syn-comment: #606080;
+      --syn-comment: #9090b0;
       --syn-number: #ffb86b;
       --syn-type: #00d4aa;
       --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
@@ -298,12 +302,12 @@
     }
 
     .markdown-section a {
-      color: var(--heading-color) !important;
+      color: var(--link-color) !important;
       text-decoration: none;
     }
 
     .markdown-section a:hover {
-      color: var(--theme-color) !important;
+      color: var(--heading-color) !important;
       text-decoration: underline;
     }
 
@@ -396,7 +400,7 @@
       font-size: 13px !important;
     }
 
-    /* Prism Syntax Highlighting Mapped to SirenTheme.showcaseTheme */
+    /* Prism Syntax Highlighting in the colours of lib/code_palette.dart */
     .token.keyword,
     .token.tag,
     .token.operator { color: var(--syn-keyword) !important; }
@@ -418,15 +422,14 @@
     /* Blockquotes (Siren quote style) */
     .markdown-section blockquote {
       border-left: 4px solid var(--quote-border) !important;
-      background: var(--bg-surface-container) !important;
+      background: transparent !important;
       padding: 10px 16px !important;
-      border-radius: 0 6px 6px 0;
-      color: var(--text-muted) !important;
+      color: var(--prose-muted) !important;
       margin: 16px 0 !important;
     }
 
     .markdown-section blockquote p {
-      color: var(--text-muted) !important;
+      color: var(--prose-muted) !important;
       margin: 0;
     }
 
@@ -454,7 +457,7 @@
     }
 
     .markdown-section table th {
-      background-color: var(--bg-surface-container) !important;
+      background-color: transparent !important;
       color: var(--heading-color) !important;
       font-weight: 600;
     }
@@ -811,7 +814,7 @@
                 }
               : {
                   darkMode: false,
-                  background: '#f8f8fc',
+                  background: '#f0f0f6',
                   primaryColor: '#eef0f8',
                   primaryTextColor: '#1a1a2e',
                   primaryBorderColor: '#9494b8',

@@ -9,8 +9,21 @@ import 'app_state.dart';
 import 'ripgrep_service.dart';
 import 'theme.dart';
 
+/// Searches the files of a directory, as [RipgrepService.search] does.
+typedef WorkspaceSearch = Future<List<RipgrepMatch>> Function({
+  required String query,
+  required String directoryPath,
+  required Set<String> allowedFiles,
+  bool matchCase,
+  bool wholeWord,
+  bool useRegex,
+});
+
 class GlobalSearchView extends StatefulWidget {
-  const GlobalSearchView({super.key});
+  const GlobalSearchView({super.key, this.search = RipgrepService.search});
+
+  /// Runs each search the view shows the results of.
+  final WorkspaceSearch search;
 
   @override
   State<GlobalSearchView> createState() => _GlobalSearchViewState();
@@ -110,7 +123,7 @@ class _GlobalSearchViewState extends State<GlobalSearchView> {
       // Map knownFiles list to a Set for O(1) matching against search results
       final allowedFiles = Set<String>.from(appState.knownFiles);
 
-      final matches = await RipgrepService.search(
+      final matches = await widget.search(
         query: query,
         directoryPath: rootPath,
         allowedFiles: allowedFiles,
@@ -418,8 +431,7 @@ class _GlobalSearchViewState extends State<GlobalSearchView> {
                                         ),
                                         Expanded(
                                           child: _buildLineRichText(
-                                            match.lineContent.trim(),
-                                            match.submatches,
+                                            match,
                                             TextStyle(
                                               fontSize: 11,
                                               color: Theme.of(context)
@@ -457,38 +469,33 @@ class _GlobalSearchViewState extends State<GlobalSearchView> {
     );
   }
 
+  /// The line of [match] without the white space around it, its submatches
+  /// in [matchStyle]. The part of a submatch in that white space is not drawn.
   Widget _buildLineRichText(
-    String line,
-    List<Submatch> submatches,
+    RipgrepMatch match,
     TextStyle normalStyle,
     TextStyle matchStyle,
   ) {
-    if (submatches.isEmpty) {
+    final line = match.lineContent.trim();
+    if (match.submatches.isEmpty) {
       return Text(line, style: normalStyle);
     }
 
-    final sortedMatches = List<Submatch>.from(submatches)
-      ..sort((a, b) => a.start.compareTo(b.start));
-
+    final indent =
+        match.lineContent.length - match.lineContent.trimLeft().length;
     final List<InlineSpan> spans = [];
     int current = 0;
 
-    for (final sub in sortedMatches) {
-      if (sub.start > current && sub.start <= line.length) {
+    for (final sub in match.submatches) {
+      final start = (sub.start - indent).clamp(current, line.length);
+      final end = (sub.end - indent).clamp(start, line.length);
+      if (end == start) continue;
+      if (start > current) {
         spans.add(
-          TextSpan(
-            text: line.substring(current, sub.start),
-            style: normalStyle,
-          ),
+          TextSpan(text: line.substring(current, start), style: normalStyle),
         );
       }
-
-      final end = sub.end.clamp(0, line.length);
-      if (sub.start < line.length && end > sub.start) {
-        spans.add(
-          TextSpan(text: line.substring(sub.start, end), style: matchStyle),
-        );
-      }
+      spans.add(TextSpan(text: line.substring(start, end), style: matchStyle));
       current = end;
     }
 

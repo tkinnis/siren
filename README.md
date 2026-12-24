@@ -21,7 +21,7 @@
 
 ## Overview
 
-**Siren** is a dedicated desktop Markdown viewer engineered for clarity, speed, and elegance. Designed for developers, technical writers, and researchers, Siren uses [`markdown_engine_flutter`](https://pub.dev/packages/markdown_engine_flutter) to deliver virtualized CommonMark and GFM rendering alongside GitHub Alerts, embedded GFM HTML & SVG badges, OpenType `MATH` LaTeX typography, offline vector Mermaid diagrams, and code syntax highlighting.
+**Siren** is a dedicated desktop Markdown viewer engineered for clarity, speed, and elegance. Designed for developers, technical writers, and researchers, Siren uses [`markdown_engine_flutter`](https://pub.dev/packages/markdown_engine_flutter) to deliver virtualized CommonMark and GFM rendering with GitHub's heading anchors and emoji shortcodes, alongside GitHub Alerts, embedded GFM HTML & SVG badges, OpenType `MATH` LaTeX typography, offline vector Mermaid diagrams, and code syntax highlighting.
 
 With built-in ripgrep-powered full-text search, an interactive document outline, live file-system watching, and instant toggling between rendered documents and raw source with line-number gutters, Siren provides a focused, native environment for reviewing documentation and notes.
 
@@ -32,15 +32,15 @@ With built-in ripgrep-powered full-text search, an interactive document outline,
 | Category | Feature | Description | Access / Shortcut |
 | :--- | :--- | :--- | :--- |
 | **Rendering** | **GitHub Alerts** | 5 color-coded alert levels (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) with custom icons | Automatic |
-| | **LaTeX Mathematics** | Pure-Dart OpenType `MATH` typography (`tex_math_flutter` with bundled `NewCMMath-Regular.otf`) supporting inline baseline alignment (`$...$`), horizontally scrollable display equations (`$$...$$`), `SelectionArea` copy-as-LaTeX, clickable `\href` links, and error span diagnostics | `$...$` / `$$...$$` math blocks |
+| | **LaTeX Mathematics** | Pure-Dart OpenType `MATH` typography (`tex_math_flutter` with bundled `NewCMMath-Regular.otf`) supporting inline baseline alignment (`$...$`), horizontally scrollable display equations (`$$...$$`), `SelectionArea` copy-as-LaTeX, clickable `\href` links, and error span diagnostics | `$...$`, `$$...$$`, `\(...\)`, `\[...\]`, ```` ```math ```` fences |
 | | **Mermaid Diagrams** | Pure-Dart `pele_dart` offline vector diagrams across all 33 standard, beta, and specialized Mermaid diagram families with proportional scaling, zoom/pan modal, and PNG/SVG export | ````mermaid```` code fences / Click diagram |
 | | **YAML Frontmatter & Footnotes** | Structured metadata card with pill badges for leading `---` YAML frontmatter (toggleable in Settings) and GitHub-styled hyperlinked footnotes (`[^1]`) | Automatic / `Cmd + ,` |
 | | **Image Lightbox** | Click any local or network Markdown image to inspect in an interactive zoom & pan lightbox | Click image |
-| | **Code Syntax Highlighting** | Multi-language syntax coloring with monospace formatting and one-click copy | Fenced code blocks |
+| | **Code Syntax Highlighting** | Multi-language syntax coloring in the system's monospace font, diffs included, with sideways scrolling for long lines and one-click copy | Fenced code blocks |
 | | **Embedded GFM HTML** | Native rendering for `<kbd>`, `<br>`, `<details>`/`<summary>`, `<table>`, `<ul>`/`<ol>`/`<dl>`, `<picture>` dark/light media, sized `<img>` & vector SVG badges, `<a href>`, `<p align="center">`, `<sub>`/`<sup>`/`<mark>`/`<abbr>`, and hidden `<!-- comments -->` | Automatic |
 | | **Extended Formatting** | Text highlighting (`==text==`), subscript (`~sub~`), superscript (`^sup~`), tables, task lists | Extended syntax |
 | **Viewer Modes** | **Rendered Preview** | Rich typography, interactive links, and diagram rendering | `Cmd + E` (Toggle) |
-| | **Raw Source View** | Monospace raw Markdown inspection with aligned line number gutter | `Cmd + E` (Toggle) |
+| | **Raw Source View** | Syntax-colored raw Markdown in the system's monospace font with an aligned line number gutter | `Cmd + E` (Toggle) |
 | **Navigation** | **Document Outline** | Auto-extracted heading hierarchy (`#` through `######`) with instant section jump | Sidebar tab / `Cmd + Ctrl + O` |
 | | **File Explorer** | Tree browsing with full support for hidden directories (`.github`, `.docs`) and hidden files | Sidebar tab / `Cmd + Shift + E` |
 | | **Multi-Tab Workspace** | Drag-and-drop tab reordering, tab context menus, strict single-tab invariant, and closed tab restoration | Tabs / `Cmd + Shift + T` |

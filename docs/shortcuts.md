@@ -48,7 +48,7 @@ Siren is built with a keyboard-first philosophy and a standard macOS menu bar (*
 | Action | Shortcut | Description |
 | :--- | :---: | :--- |
 | **Quick Open (Fuzzy Finder)** | `Cmd+P` | Search and open files across the workspace |
-| **Find in File** | `Cmd+F` | Open the in-document search bar |
+| **Find in File** | `Cmd+F` | Open the in-document search bar over the active view (Rendered or Raw) |
 | **Find Next Match** | `Cmd+G` or `Enter` | Jump to the next match in Find in File |
 | **Find Previous Match** | `Cmd+Shift+G` or `Shift+Enter` | Jump to the previous match in Find in File |
 | **Global Workspace Search** | `Cmd+Shift+F` | Full-text search across all workspace Markdown files |
